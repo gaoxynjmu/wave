@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>水面波纹演示</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background: #1a1a2e;
+            font-family: Arial, sans-serif;
+            color: #eee;
+        }
+        h1 {
+            margin-bottom: 20px;
+            font-size: 24px;
+        }
+        #canvas {
+            cursor: crosshair;
+            border: 2px solid #4a4a6a;
+            border-radius: 4px;
+        }
+        .info {
+            margin-top: 15px;
+            font-size: 14px;
+            opacity: 0.8;
+        }
+    </style>
+</head>
+<body>
+    <h1>水面波纹演示</h1>
+    <canvas id="canvas"></canvas>
+    <p class="info">点击或拖拽鼠标产生波纹</p>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        const WIDTH = 512;
+        const HEIGHT = 512;
+        const GRID_SIZE = 256;
+        const CELL_SIZE = WIDTH / GRID_SIZE;
+
+        canvas.width = WIDTH;
+        canvas.height = HEIGHT;
+
+        let buffer1 = new Float32Array(GRID_SIZE * GRID_SIZE);
+        let buffer2 = new Float32Array(GRID_SIZE * GRID_SIZE);
+
+        const DAMPING = 0.96;
+        const DIFFUSION = 0.5;
+
+        function getIndex(x, y) {
+            return y * GRID_SIZE + x;
+        }
+
+        function drop(x, y, radius, strength) {
+            const cx = Math.floor(x / CELL_SIZE);
+            const cy = Math.floor(y / CELL_SIZE);
+
+            for (let dy = -radius; dy <= radius; dy++) {
+                for (let dx = -radius; dx <= radius; dx++) {
+                    const nx = cx + dx;
+                    const ny = cy + dy;
+
+                    if (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE) {
+                        const dist = Math.sqrt(dx * dx + dy * dy);
+                        if (dist <= radius) {
+                            const factor = 1 - dist / radius;
+                            buffer1[getIndex(nx, ny)] += strength * factor * factor;
+                        }
+                    }
+                }
+            }
+        }
+
+        function update() {
+            for (let y = 1; y < GRID_SIZE - 1; y++) {
+                for (let x = 1; x < GRID_SIZE - 1; x++) {
+                    const idx = getIndex(x, y);
+                    const avg = (
+                        buffer1[getIndex(x - 1, y)] +
+                        buffer1[getIndex(x + 1, y)] +
+                        buffer1[getIndex(x, y - 1)] +
+                        buffer1[getIndex(x, y + 1)]
+                    ) / 2 - buffer2[idx];
+
+                    buffer2[idx] = avg * DAMPING;
+                }
+            }
+
+            [buffer1, buffer2] = [buffer2, buffer1];
+        }
+
+        function render() {
+            const imageData = ctx.createImageData(WIDTH, HEIGHT);
+            const data = imageData.data;
+
+            for (let y = 0; y < HEIGHT; y++) {
+                for (let x = 0; x < WIDTH; x++) {
+                    const gx = Math.floor(x / CELL_SIZE);
+                    const gy = Math.floor(y / CELL_SIZE);
+                    const idx = getIndex(gx, gy);
+
+                    let h = buffer1[idx];
+                    let hx = 0, hy = 0;
+
+                    if (gx > 0 && gx < GRID_SIZE - 1) {
+                        hx = buffer1[getIndex(gx + 1, gy)] - buffer1[getIndex(gx - 1, gy)];
+                    }
+                    if (gy > 0 && gy < GRID_SIZE - 1) {
+                        hy = buffer1[getIndex(gx, gy + 1)] - buffer1[getIndex(gx, gy - 1)];
+                    }
+
+                    const nx = -hx;
+                    const ny = -hy;
+                    const nz = 2.0;
+
+                    const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+                    const lightDir = { x: 0.5, y: -0.5, z: 1 };
+                    const lightLen = Math.sqrt(lightDir.x * lightDir.x + lightDir.y * lightDir.y + lightDir.z * lightDir.z);
+                    const dot = (nx * lightDir.x + ny * lightDir.y + nz * lightDir.z) / (len * lightLen);
+
+                    const intensity = Math.max(0, Math.min(1, dot * 0.3 + 0.6));
+
+                    const baseR = 20;
+                    const baseG = 140;
+                    const baseB = 160;
+
+                    const clampedH = Math.max(-3, Math.min(3, h));
+                    const r = Math.floor(baseR * intensity + 5 * clampedH);
+                    const g = Math.floor(baseG * intensity + 8 * clampedH);
+                    const b = Math.floor(baseB * intensity + 10 * clampedH);
+
+                    const pixelIdx = (y * WIDTH + x) * 4;
+                    data[pixelIdx] = Math.max(0, Math.min(255, r));
+                    data[pixelIdx + 1] = Math.max(0, Math.min(255, g));
+                    data[pixelIdx + 2] = Math.max(0, Math.min(255, b));
+                    data[pixelIdx + 3] = 255;
+                }
+            }
+
+            ctx.putImageData(imageData, 0, 0);
+        }
+
+        function animate() {
+            update();
+            render();
+            requestAnimationFrame(animate);
+        }
+
+        let isMouseDown = false;
+
+        function getCanvasCoords(e) {
+            const rect = canvas.getBoundingClientRect();
+            if (e.touches && e.touches.length > 0) {
+                return {
+                    x: e.touches[0].clientX - rect.left,
+                    y: e.touches[0].clientY - rect.top
+                };
+            }
+            return {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            isMouseDown = true;
+            const coords = getCanvasCoords(e);
+            drop(coords.x, coords.y, 5, 500);
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (isMouseDown) {
+                const coords = getCanvasCoords(e);
+                drop(coords.x, coords.y, 3, 300);
+            }
+        });
+
+        canvas.addEventListener('mouseup', () => {
+            isMouseDown = false;
+        });
+
+        canvas.addEventListener('mouseleave', () => {
+            isMouseDown = false;
+        });
+
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            isMouseDown = true;
+            const coords = getCanvasCoords(e);
+            drop(coords.x, coords.y, 5, 500);
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            if (isMouseDown) {
+                const coords = getCanvasCoords(e);
+                drop(coords.x, coords.y, 3, 300);
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', () => {
+            isMouseDown = false;
+        });
+
+        canvas.addEventListener('touchcancel', () => {
+            isMouseDown = false;
+        });
+
+        animate();
+    </script>
+</body>
+</html>
